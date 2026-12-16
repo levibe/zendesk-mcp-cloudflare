@@ -2,7 +2,7 @@ import { isRecord } from './narrow'
 import { spend, type Budget } from './request-budget'
 
 /** Zendesk's maximum page size for the cursor-paginated votes endpoint. */
-export const VOTES_PAGE_SIZE = 100
+const VOTES_PAGE_SIZE = 100
 
 const ISO_DATE =
 	/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/
@@ -28,14 +28,14 @@ export const parseIsoInstant = (text: string): number | undefined => {
 	return Number.isNaN(ms) ? undefined : ms
 }
 
-export interface VoteWindow {
+interface VoteWindow {
 	/** Inclusive. */
 	since?: number
 	/** Exclusive. */
 	until?: number
 }
 
-export interface VoteTally {
+interface VoteTally {
 	up: number
 	down: number
 	first_vote_at: string | null
@@ -44,22 +44,13 @@ export interface VoteTally {
 	lastMs: number
 }
 
-export const emptyTally = (): VoteTally => ({
-	up: 0,
-	down: 0,
-	first_vote_at: null,
-	last_vote_at: null,
-	firstMs: Infinity,
-	lastMs: -Infinity,
-})
-
 /**
  * Adds a page of votes to the tally. A vote's current direction is `value`, and the window asks
  * when it last changed, so `updated_at` is preferred over `created_at`: a vote flipped inside
  * the window counts once, as it stands now. A vote with no readable date can only be counted
  * when there is no window to place it in. Voter ids are never read.
  */
-export const tallyVotes = (tally: VoteTally, votes: unknown[], window: VoteWindow): void => {
+const tallyVotes = (tally: VoteTally, votes: unknown[], window: VoteWindow): void => {
 	const windowed = window.since !== undefined || window.until !== undefined
 
 	for (const vote of votes) {
@@ -71,8 +62,8 @@ export const tallyVotes = (tally: VoteTally, votes: unknown[], window: VoteWindo
 				: typeof vote.created_at === 'string'
 					? vote.created_at
 					: undefined
-		const ms = stamp === undefined ? undefined : Date.parse(stamp)
-		const dated = ms !== undefined && !Number.isNaN(ms)
+		const ms = stamp === undefined ? NaN : Date.parse(stamp)
+		const dated = stamp !== undefined && !Number.isNaN(ms)
 
 		if (windowed) {
 			if (!dated) continue
@@ -86,11 +77,11 @@ export const tallyVotes = (tally: VoteTally, votes: unknown[], window: VoteWindo
 		if (dated) {
 			if (ms < tally.firstMs) {
 				tally.firstMs = ms
-				tally.first_vote_at = stamp ?? null
+				tally.first_vote_at = stamp
 			}
 			if (ms > tally.lastMs) {
 				tally.lastMs = ms
-				tally.last_vote_at = stamp ?? null
+				tally.last_vote_at = stamp
 			}
 		}
 	}
@@ -107,7 +98,14 @@ export const collectVotes = async (
 	window: VoteWindow,
 	fetchPage: (params: Record<string, unknown>) => Promise<unknown>,
 ): Promise<VoteTally> => {
-	const tally = emptyTally()
+	const tally: VoteTally = {
+		up: 0,
+		down: 0,
+		first_vote_at: null,
+		last_vote_at: null,
+		firstMs: Infinity,
+		lastMs: -Infinity,
+	}
 	let after: string | undefined
 
 	for (;;) {
@@ -126,12 +124,7 @@ export const collectVotes = async (
 
 		const meta = isRecord(response.meta) ? response.meta : {}
 		if (meta.has_more === false) return tally
-		if (meta.has_more !== true) {
-			budget.truncated = true
-			return tally
-		}
-
-		if (typeof meta.after_cursor !== 'string' || meta.after_cursor.length === 0) {
+		if (meta.has_more !== true || typeof meta.after_cursor !== 'string' || !meta.after_cursor) {
 			budget.truncated = true
 			return tally
 		}

@@ -409,15 +409,14 @@ describe('get_ticket_metrics', () => {
 		expect(result.note).toContain('again')
 	})
 
-	it('validates the id list', () => {
+	it.each([
+		['empty', [], false],
+		['a zero id', [0], false],
+		['a fractional id', [1.5], false],
+		['101 ids', Array.from({ length: 101 }, (_, i) => i + 1), false],
+		['one id', [1], true],
+	])('validates the id list: %s', (_, ticket_ids, valid) => {
 		const schema = z.object(metricsTool.schema as z.ZodRawShape)
-
-		expect(schema.safeParse({ ticket_ids: [] }).success).toBe(false)
-		expect(schema.safeParse({ ticket_ids: [0] }).success).toBe(false)
-		expect(schema.safeParse({ ticket_ids: [1.5] }).success).toBe(false)
-		expect(
-			schema.safeParse({ ticket_ids: Array.from({ length: 101 }, (_, i) => i + 1) }).success,
-		).toBe(false)
-		expect(schema.safeParse({ ticket_ids: [1] }).success).toBe(true)
+		expect(schema.safeParse({ ticket_ids }).success).toBe(valid)
 	})
 })

@@ -12,7 +12,7 @@ import { requireChanges } from '@levibe/mcp-worker/registry'
 import { executeSearchWithStandardizedResponse } from '../utils/search-response'
 import { isRecord } from '../utils/narrow'
 import { collectVotes, parseIsoInstant } from '../utils/article-votes'
-import { MAX_REQUESTS, mapWithLimit, spend, type Budget } from '../utils/request-budget'
+import { MAX_REQUESTS, mapWithLimit, newBudget, spend, type Budget } from '../utils/request-budget'
 
 /**
  * A category, section or article as `get_help_center_hierarchy` uses it. That tool is the
@@ -225,13 +225,11 @@ export const helpCenterTools: ZendeskToolDefinition[] = [
 			until: isoInstantSchema.optional().describe('Window end, exclusive (ISO 8601)'),
 		},
 		async (client, { article_id, since, until }) => {
-			const budget: Budget = { remaining: MAX_REQUESTS, truncated: false }
+			const budget = newBudget()
+			const instant = (text?: string) => (text === undefined ? undefined : parseIsoInstant(text))
 			const tally = await collectVotes(
 				budget,
-				{
-					since: since === undefined ? undefined : parseIsoInstant(since),
-					until: until === undefined ? undefined : parseIsoInstant(until),
-				},
+				{ since: instant(since), until: instant(until) },
 				(params) => client.listArticleVotes(article_id, params),
 			)
 
@@ -385,8 +383,10 @@ export const helpCenterTools: ZendeskToolDefinition[] = [
 		// here made that worse by returning the caught value as `details`, and
 		// `JSON.stringify(new Error('boom'))` is `{}`, so the detail it existed to surface was
 		// empty every single time. Let it throw.
+		// With `include_articles` the fan-out is 1 + C + (C x S) requests, which on a real Help
+		// Center is what the shared request budget exists to bound.
 		async (client, params) => {
-			const budget: Budget = { remaining: MAX_REQUESTS, truncated: false }
+			const budget = newBudget()
 
 			let categories: HelpCenterEntity[]
 			if (params.category_id === undefined) {

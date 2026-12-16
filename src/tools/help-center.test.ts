@@ -927,30 +927,28 @@ describe('get_article_votes', () => {
 		expect(result).toMatchObject({ up: MAX_REQUESTS, truncated: true })
 	})
 
-	it('is truncated, not complete, unless a page says has_more: false', async () => {
-		expect(await run(stub([{ success: true }]))).toMatchObject({ total: 0, truncated: true })
-		expect(
-			await run(stub([{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: { has_more: true } }])),
-		).toMatchObject({ total: 1, truncated: true })
-		expect(await run(stub([{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: {} }]))).toMatchObject(
-			{ total: 1, truncated: true },
-		)
-		expect(await run(stub([{ votes: [vote(1, '2026-12-01T00:00:00Z')] }]))).toMatchObject({
-			total: 1,
-			truncated: true,
-		})
+	it.each([
+		['a body with no votes list', { success: true }, 0],
+		[
+			'has_more with no cursor',
+			{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: { has_more: true } },
+			1,
+		],
+		['an empty meta', { votes: [vote(1, '2026-12-01T00:00:00Z')], meta: {} }, 1],
+		['no meta at all', { votes: [vote(1, '2026-12-01T00:00:00Z')] }, 1],
+	])('is truncated, not complete, on %s', async (_, page, total) => {
+		expect(await run(stub([page]))).toMatchObject({ total, truncated: true })
 	})
 
-	it('validates since and until as real ISO 8601 dates', () => {
+	it.each([
+		[{ since: '2026-12-01', until: '2026-12-16T10:30:00Z' }, true],
+		[{ since: '2026-12-01T10:30:15.250+02:00' }, true],
+		[{ since: 'yesterday' }, false],
+		[{ since: '2026-02-31' }, false],
+		[{ until: '2026-12-01T25:00:00Z' }, false],
+	])('validates since and until as real ISO 8601 dates: %o', (window, valid) => {
 		const schema = z.object(votesTool.schema as z.ZodRawShape)
-		const parse = (extra: Record<string, unknown>) =>
-			schema.safeParse({ article_id: 1, ...extra }).success
-
-		expect(parse({ since: '2026-12-01', until: '2026-12-16T10:30:00Z' })).toBe(true)
-		expect(parse({ since: '2026-12-01T10:30:15.250+02:00' })).toBe(true)
-		expect(parse({ since: 'yesterday' })).toBe(false)
-		expect(parse({ since: '2026-02-31' })).toBe(false)
-		expect(parse({ until: '2026-12-01T25:00:00Z' })).toBe(false)
+		expect(schema.safeParse({ article_id: 1, ...window }).success).toBe(valid)
 	})
 
 	it('reads an offset-less date-time as UTC', async () => {
