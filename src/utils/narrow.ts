@@ -11,3 +11,11 @@
  */
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null
+
+/** A property read as its type when it is one, and null otherwise. */
+export const stringOr = (value: unknown): string | null =>
+	typeof value === 'string' ? value : null
+export const numberOr = (value: unknown): number | null =>
+	typeof value === 'number' ? value : null
+export const booleanOr = (value: unknown): boolean | null =>
+	typeof value === 'boolean' ? value : null

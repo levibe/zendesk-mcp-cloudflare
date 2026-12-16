@@ -11,6 +11,8 @@ import { createTool, type ZendeskToolDefinition } from './create-tool'
 import { requireChanges } from '@levibe/mcp-worker/registry'
 import { executeSearchWithStandardizedResponse } from '../utils/search-response'
 import { isRecord } from '../utils/narrow'
+import { collectVotes, parseIsoInstant } from '../utils/article-votes'
+import { MAX_REQUESTS, mapWithLimit, newBudget, spend, type Budget } from '../utils/request-budget'
 
 /**
  * A category, section or article as `get_help_center_hierarchy` uses it. That tool is the
@@ -58,57 +60,6 @@ const PAGE_SIZE = 100
  * model is any use.
  */
 const MAX_PAGES_PER_LIST = 5
-
-/**
- * The ceiling on requests for one whole walk, across every level and every page.
- *
- * With `include_articles` the fan-out is 1 + C + (C x S), which on a real Help Center reaches a
- * platform limit rather than an answer: Workers allows 50 subrequests per request on the Free
- * plan, 1000 on the paid ones. Forty keeps a healthy walk inside the smaller of those with room
- * to spare. It is not a guarantee under failure, because every GET gets up to three attempts
- * and one list call meeting a wall of 503s spends more than one subrequest — but that walk ends
- * as a reported error, and an error is the outcome worth protecting. The jitter on the retry
- * ladder is not the same protection and does not stand in for this one: it spreads the retries
- * of a fan-out over time, where the problem here is how many first attempts the walk makes at
- * all, which nothing had bounded.
- *
- * Reaching this ceiling is not an error either. It sets `truncated` on the response, which is
- * the same thing the two page limits above do.
- */
-const MAX_REQUESTS = 40
-
-/**
- * How many of those requests may be in flight at once. Workers holds at most six connections
- * open per request and queues whatever else is asked for, so the nested `Promise.all` this
- * replaced never really issued a hundred requests in parallel — it built a queue nothing here
- * could see or bound. Five leaves a connection spare, and it is also what makes the ceiling
- * above mean anything, since a budget can only stop a walk that has not already asked for
- * everything it wants.
- */
-const MAX_IN_FLIGHT = 5
-
-/**
- * What the walk may still ask for, and whether anything was left unread.
- *
- * One object threaded through every level rather than a limit per level, because truncation is
- * a single fact about the answer: a caller needs to know the result is short, not which of the
- * three ceilings above cut it short. Every request the walk makes is spent from here.
- */
-interface Budget {
-	remaining: number
-	truncated: boolean
-}
-
-/** Takes one request from the budget, or records that there was none left to take. */
-const spend = (budget: Budget): boolean => {
-	if (budget.remaining <= 0) {
-		budget.truncated = true
-		return false
-	}
-
-	budget.remaining -= 1
-	return true
-}
 
 /**
  * Zendesk sets `next_page` to the URL of the page after this one, and to `null` on the last.
@@ -186,30 +137,6 @@ const collectPages = async (
 }
 
 /**
- * Runs `task` over every item, never more than `MAX_IN_FLIGHT` at a time, and answers in input
- * order however the tasks happen to finish.
- *
- * A handful of workers pulling from one shared cursor, which is all this needs and is why it is
- * written out here rather than taken from a dependency. `next` is read and advanced in the same
- * synchronous step, so no two workers can ever claim the same item.
- */
-const mapWithLimit = async <T, R>(items: T[], task: (item: T) => Promise<R>): Promise<R[]> => {
-	const results = new Array<R>(items.length)
-	let next = 0
-
-	const workers = Array.from({ length: Math.min(MAX_IN_FLIGHT, items.length) }, async () => {
-		while (next < items.length) {
-			const index = next
-			next += 1
-			results[index] = await task(items[index])
-		}
-	})
-
-	await Promise.all(workers)
-	return results
-}
-
-/**
  * What the response says when it is handing back part of the Help Center rather than all of it.
  *
  * Worded around the fact rather than the cause, because the note cannot tell which cause fired
@@ -256,6 +183,10 @@ const sourceLocaleOf = (articleResponse: unknown): string => {
 	)
 }
 
+const isoInstantSchema = z
+	.string()
+	.refine((text) => parseIsoInstant(text) !== undefined, 'Must be an ISO 8601 date or date-time')
+
 export const helpCenterTools: ZendeskToolDefinition[] = [
 	createTool(
 		'list_articles',
@@ -277,6 +208,42 @@ export const helpCenterTools: ZendeskToolDefinition[] = [
 		{ id: idSchema.describe('Article ID') },
 		async (client, { id }) => {
 			return client.getArticle(id)
+		},
+	),
+
+	createTool(
+		'get_article_votes',
+		'read',
+		'Count the up and down votes on a Help Center article, optionally within a window. ' +
+			'since is inclusive and until is exclusive (ISO 8601 date or date-time). A vote counts ' +
+			'at its last change, so a flipped vote counts once, as it stands now. Returns counts ' +
+			'and first and last vote times only, never who voted. When truncated is true the counts ' +
+			'are partial.',
+		{
+			article_id: idSchema.describe('Article ID'),
+			since: isoInstantSchema.optional().describe('Window start, inclusive (ISO 8601)'),
+			until: isoInstantSchema.optional().describe('Window end, exclusive (ISO 8601)'),
+		},
+		async (client, { article_id, since, until }) => {
+			const budget = newBudget()
+			const instant = (text?: string) => (text === undefined ? undefined : parseIsoInstant(text))
+			const tally = await collectVotes(
+				budget,
+				{ since: instant(since), until: instant(until) },
+				(params) => client.listArticleVotes(article_id, params),
+			)
+
+			return {
+				article_id,
+				since: since ?? null,
+				until: until ?? null,
+				up: tally.up,
+				down: tally.down,
+				total: tally.up + tally.down,
+				first_vote_at: tally.first_vote_at,
+				last_vote_at: tally.last_vote_at,
+				truncated: budget.truncated,
+			}
 		},
 	),
 
@@ -416,8 +383,10 @@ export const helpCenterTools: ZendeskToolDefinition[] = [
 		// here made that worse by returning the caught value as `details`, and
 		// `JSON.stringify(new Error('boom'))` is `{}`, so the detail it existed to surface was
 		// empty every single time. Let it throw.
+		// With `include_articles` the fan-out is 1 + C + (C x S) requests, which on a real Help
+		// Center is what the shared request budget exists to bound.
 		async (client, params) => {
-			const budget: Budget = { remaining: MAX_REQUESTS, truncated: false }
+			const budget = newBudget()
 
 			let categories: HelpCenterEntity[]
 			if (params.category_id === undefined) {

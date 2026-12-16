@@ -81,6 +81,7 @@ describe('registerAllTools, under the ceilings wrangler.jsonc actually ships', (
 		expect(publishShipped()).toEqual([
 			'list_tickets',
 			'get_ticket',
+			'get_ticket_metrics',
 			'search_tickets',
 			'list_users',
 			'get_user',
@@ -103,6 +104,7 @@ describe('registerAllTools, under the ceilings wrangler.jsonc actually ships', (
 			'search',
 			'list_articles',
 			'get_article',
+			'get_article_votes',
 			'search_articles',
 			'list_categories',
 			'get_category',

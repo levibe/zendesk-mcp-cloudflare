@@ -7,8 +7,9 @@ This is a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/introdu
 It reads widely across Zendesk and writes almost nothing.
 
 - **Tickets, users and organizations**: list, fetch and search
+- **Ticket metrics**: replies, reopens, and resolution, reply and wait times for up to 100 tickets at a time (`get_ticket_metrics`)
 - **Groups, macros, views, triggers and automations**: list and fetch
-- **Help Center**: browse and search articles, sections and categories
+- **Help Center**: browse and search articles, sections and categories, and count an article's up and down votes over a date range (`get_article_votes`)
 - **Search**: one query across everything above
 - **Talk and Chat**: call statistics and chat conversations
 - **Support**: general configuration information

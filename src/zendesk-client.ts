@@ -133,6 +133,23 @@ export class ZendeskClient {
 		return this.send('GET', `/tickets/${id}.json`)
 	}
 
+	// `include=metric_sets` is undocumented on this endpoint, which is why the tool reading it
+	// keeps a per-ticket fallback; `getTicketMetrics` below is the documented route. The ids
+	// are rest arguments so the client test's prototype walk, which drives every method with
+	// plain numbers, reaches `send` like every other method.
+	async getTicketsWithMetricSets(...ids: number[]) {
+		ids.forEach((id) => this.validateId(id))
+		return this.send('GET', '/tickets/show_many.json', null, {
+			ids: ids.join(','),
+			include: 'metric_sets',
+		})
+	}
+
+	async getTicketMetrics(id: number) {
+		this.validateId(id)
+		return this.send('GET', `/tickets/${id}/metrics.json`)
+	}
+
 	async createTicket(data: TicketCreatePayload) {
 		return this.send('POST', '/tickets.json', { ticket: data })
 	}
@@ -345,6 +362,13 @@ export class ZendeskClient {
 	async getArticle(id: number) {
 		this.validateId(id)
 		return this.send('GET', `/help_center/articles/${id}.json`)
+	}
+
+	// Cursor-paginated, unlike the list endpoints above: the caller passes `page[size]` and then
+	// `page[after]` from the previous body's `meta.after_cursor`.
+	async listArticleVotes(id: number, params?: Record<string, unknown>) {
+		this.validateId(id)
+		return this.send('GET', `/help_center/articles/${id}/votes.json`, null, params)
 	}
 
 	async createArticle(data: ArticleCreatePayload, sectionId: number) {

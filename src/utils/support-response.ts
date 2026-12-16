@@ -1,5 +1,5 @@
 import type { SupportInfo } from '../types/zendesk'
-import { isRecord } from './narrow'
+import { booleanOr, isRecord, numberOr, stringOr } from './narrow'
 
 /**
  * The host a Zendesk resource URL points at, or null if there isn't a usable one.
@@ -17,10 +17,6 @@ const hostOf = (value: unknown): string | null => {
 		return null
 	}
 }
-
-const stringOr = (value: unknown): string | null => (typeof value === 'string' ? value : null)
-const numberOr = (value: unknown): number | null => (typeof value === 'number' ? value : null)
-const booleanOr = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null)
 
 /**
  * Narrows the current-user response to the handful of fields that answer whether the server is

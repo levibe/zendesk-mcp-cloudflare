@@ -52,6 +52,11 @@ export const coverageThresholds = {
 	// effort. Branches sit lower for the constructor's config-or-env fallback arms; measured 90
 	// at the split, but that is 19 of 21 arms, so a single new arm costs almost five points —
 	// the floor sits one branch under the measurement, which is slack, not coverage given up.
+	// The votes tally and window parsing decide what a caller is told, so statements, functions
+	// and lines are pinned whole; branches sit under the measurement by a couple of defensive arms.
+	'src/utils/article-votes.ts': { statements: 100, branches: 90, functions: 100, lines: 100 },
+	'src/utils/ticket-metrics.ts': { statements: 95, branches: 85, functions: 100, lines: 100 },
+	'src/utils/request-budget.ts': { statements: 100, branches: 100, functions: 100, lines: 100 },
 	'src/zendesk-client.ts': { statements: 100, branches: 85, functions: 100, lines: 100 },
 	'src/tools/help-center.ts': { branches: 85 },
 }

@@ -796,3 +796,169 @@ describe('update_article', () => {
 		expect(updateArticle.successMessage).toBe('Article updated successfully!')
 	})
 })
+
+describe('get_article_votes', () => {
+	const votesTool = helpCenterTools.find((tool) => tool.name === 'get_article_votes')!
+
+	const vote = (value: number, created: string, updated?: string) => ({
+		id: 1,
+		user_id: 777,
+		value,
+		created_at: created,
+		updated_at: updated ?? created,
+	})
+
+	/** Hands out `pages` in order, recording the params each request carried. */
+	const stub = (pages: unknown[]) => {
+		let next = 0
+		return {
+			listArticleVotes: vi.fn(async (_id: number, _params?: Record<string, unknown>) =>
+				next < pages.length ? pages[next++] : pages[pages.length - 1],
+			),
+		}
+	}
+
+	const run = (client: ReturnType<typeof stub>, params: Record<string, unknown> = {}) =>
+		votesTool.handler(client as unknown as ZendeskClient, { article_id: 42, ...params }) as Promise<
+			Record<string, unknown>
+		>
+
+	const last = { has_more: false }
+
+	it('is a read tool', () => {
+		expect(votesTool.level).toBe('read')
+	})
+
+	it('counts up and down votes and reports the first and last vote time, never voter ids', async () => {
+		const client = stub([
+			{
+				votes: [
+					vote(1, '2026-12-02T00:00:00Z'),
+					vote(-1, '2026-12-01T00:00:00Z'),
+					vote(1, '2026-12-03T00:00:00Z'),
+					{ value: 0, created_at: '2026-12-04T00:00:00Z' },
+				],
+				meta: last,
+			},
+		])
+
+		const result = await run(client)
+
+		expect(result).toEqual({
+			article_id: 42,
+			since: null,
+			until: null,
+			up: 2,
+			down: 1,
+			total: 3,
+			first_vote_at: '2026-12-01T00:00:00Z',
+			last_vote_at: '2026-12-03T00:00:00Z',
+			truncated: false,
+		})
+		expect(JSON.stringify(result)).not.toContain('777')
+		expect(client.listArticleVotes).toHaveBeenCalledWith(42, { 'page[size]': 100 })
+	})
+
+	it('follows the cursor while has_more is true', async () => {
+		const client = stub([
+			{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: { has_more: true, after_cursor: 'c1' } },
+			{ votes: [vote(-1, '2026-12-02T00:00:00Z')], meta: { has_more: true, after_cursor: 'c2' } },
+			{ votes: [vote(1, '2026-12-03T00:00:00Z')], meta: last },
+		])
+
+		const result = await run(client)
+
+		expect(client.listArticleVotes.mock.calls.map(([, params]) => params)).toEqual([
+			{ 'page[size]': 100 },
+			{ 'page[size]': 100, 'page[after]': 'c1' },
+			{ 'page[size]': 100, 'page[after]': 'c2' },
+		])
+		expect(result).toMatchObject({ up: 2, down: 1, total: 3, truncated: false })
+	})
+
+	it('windows on updated_at, inclusive since and exclusive until, counting a flip once', async () => {
+		const client = stub([
+			{
+				votes: [
+					vote(1, '2026-11-30T00:00:00Z'),
+					vote(-1, '2026-12-01T00:00:00Z'),
+					// Created before the window, flipped inside it: counts once, as it stands.
+					vote(-1, '2026-10-01T00:00:00Z', '2026-12-05T00:00:00Z'),
+					vote(1, '2026-12-10T00:00:00Z'),
+					{ value: 1 },
+				],
+				meta: last,
+			},
+		])
+
+		const result = await run(client, { since: '2026-12-01', until: '2026-12-10' })
+
+		expect(result).toMatchObject({
+			since: '2026-12-01',
+			until: '2026-12-10',
+			up: 0,
+			down: 2,
+			first_vote_at: '2026-12-01T00:00:00Z',
+			last_vote_at: '2026-12-05T00:00:00Z',
+		})
+	})
+
+	it('falls back to created_at when updated_at is absent', async () => {
+		const client = stub([{ votes: [{ value: 1, created_at: '2026-12-05T00:00:00Z' }], meta: last }])
+
+		expect(await run(client, { since: '2026-12-01T00:00:00Z' })).toMatchObject({ up: 1 })
+	})
+
+	it('counts a date-less vote only when there is no window', async () => {
+		const page = { votes: [{ value: 1 }, { value: -1, created_at: 'garbage' }], meta: last }
+
+		expect(await run(stub([page]))).toMatchObject({ up: 1, down: 1, first_vote_at: null })
+		expect(await run(stub([page]), { until: '2027-01-01' })).toMatchObject({ total: 0 })
+	})
+
+	it('stops at the request budget and says the counts are partial', async () => {
+		const client = stub([
+			{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: { has_more: true, after_cursor: 'c' } },
+		])
+
+		const result = await run(client)
+
+		expect(client.listArticleVotes).toHaveBeenCalledTimes(MAX_REQUESTS)
+		expect(result).toMatchObject({ up: MAX_REQUESTS, truncated: true })
+	})
+
+	it.each([
+		['a body with no votes list', { success: true }, 0],
+		[
+			'has_more with no cursor',
+			{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: { has_more: true } },
+			1,
+		],
+		['an empty meta', { votes: [vote(1, '2026-12-01T00:00:00Z')], meta: {} }, 1],
+		['no meta at all', { votes: [vote(1, '2026-12-01T00:00:00Z')] }, 1],
+	])('is truncated, not complete, on %s', async (_, page, total) => {
+		expect(await run(stub([page]))).toMatchObject({ total, truncated: true })
+	})
+
+	it.each([
+		[{ since: '2026-12-01', until: '2026-12-16T10:30:00Z' }, true],
+		[{ since: '2026-12-01T10:30:15.250+02:00' }, true],
+		[{ since: 'yesterday' }, false],
+		[{ since: '2026-02-31' }, false],
+		[{ until: '2026-12-01T25:00:00Z' }, false],
+	])('validates since and until as real ISO 8601 dates: %o', (window, valid) => {
+		const schema = z.object(votesTool.schema as z.ZodRawShape)
+		expect(schema.safeParse({ article_id: 1, ...window }).success).toBe(valid)
+	})
+
+	it('reads an offset-less date-time as UTC', async () => {
+		const client = stub([{ votes: [vote(1, '2026-12-01T10:00:00Z')], meta: last }])
+
+		expect(await run(client, { since: '2026-12-01T10:00:00' })).toMatchObject({ up: 1 })
+		expect(
+			await run(stub([{ votes: [vote(1, '2026-12-01T09:59:59Z')], meta: last }]), {
+				since: '2026-12-01T10:00:00',
+			}),
+		).toMatchObject({ up: 0 })
+	})
+})
