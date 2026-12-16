@@ -99,7 +99,8 @@ export const tallyVotes = (tally: VoteTally, votes: unknown[], window: VoteWindo
 /**
  * Pages through an article's votes, spending one request per page from the shared budget.
  * Anything that stops the walk short of Zendesk saying `has_more: false` sets `truncated`:
- * the budget running out, a body with no `votes` list, or `has_more` with no cursor to follow.
+ * the budget running out, a body with no `votes` list, a page with no `has_more` at all, or
+ * `has_more` with no cursor to follow.
  */
 export const collectVotes = async (
 	budget: Budget,
@@ -124,7 +125,11 @@ export const collectVotes = async (
 		tallyVotes(tally, response.votes, window)
 
 		const meta = isRecord(response.meta) ? response.meta : {}
-		if (meta.has_more !== true) return tally
+		if (meta.has_more === false) return tally
+		if (meta.has_more !== true) {
+			budget.truncated = true
+			return tally
+		}
 
 		if (typeof meta.after_cursor !== 'string' || meta.after_cursor.length === 0) {
 			budget.truncated = true

@@ -927,11 +927,18 @@ describe('get_article_votes', () => {
 		expect(result).toMatchObject({ up: MAX_REQUESTS, truncated: true })
 	})
 
-	it('is truncated, not complete, when a body has no votes list or has_more has no cursor', async () => {
+	it('is truncated, not complete, unless a page says has_more: false', async () => {
 		expect(await run(stub([{ success: true }]))).toMatchObject({ total: 0, truncated: true })
 		expect(
 			await run(stub([{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: { has_more: true } }])),
 		).toMatchObject({ total: 1, truncated: true })
+		expect(await run(stub([{ votes: [vote(1, '2026-12-01T00:00:00Z')], meta: {} }]))).toMatchObject(
+			{ total: 1, truncated: true },
+		)
+		expect(await run(stub([{ votes: [vote(1, '2026-12-01T00:00:00Z')] }]))).toMatchObject({
+			total: 1,
+			truncated: true,
+		})
 	})
 
 	it('validates since and until as real ISO 8601 dates', () => {
