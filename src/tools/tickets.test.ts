@@ -8,10 +8,11 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { ticketsTools } from './tickets'
 import { createTicketSchema, updateTicketSchema } from '../types/zendesk'
 import type { TicketCreatePayload, TicketUpdatePayload } from '../types/zendesk'
-import type { ZendeskClient } from '../zendesk-client'
+import { ZendeskRequestError, type ZendeskClient } from '../zendesk-client'
 
 const createTicket = ticketsTools.find((tool) => tool.name === 'create_ticket')!
 const updateTicket = ticketsTools.find((tool) => tool.name === 'update_ticket')!
@@ -200,5 +201,218 @@ describe('delete_ticket', () => {
 		client.deleteTicket.mockRejectedValue(new Error('Zendesk API Error: 404 - RecordNotFound'))
 
 		await expect(call(deleteTicket, client, { id: 42 })).rejects.toThrow('404 - RecordNotFound')
+	})
+})
+
+describe('get_ticket_metrics', () => {
+	const metricsTool = ticketsTools.find((tool) => tool.name === 'get_ticket_metrics')!
+
+	const metricSet = (ticketId: number, extra: Record<string, unknown> = {}) => ({
+		ticket_id: ticketId,
+		solved_at: '2026-12-02T10:00:00Z',
+		replies: 3,
+		reopens: 1,
+		reply_time_in_minutes: { calendar: 12, business: 7 },
+		first_resolution_time_in_minutes: { calendar: 100, business: null },
+		full_resolution_time_in_minutes: { calendar: 200, business: 150 },
+		requester_wait_time_in_minutes: { calendar: 50, business: 40 },
+		agent_wait_time_in_minutes: { calendar: 30, business: 20 },
+		on_hold_time_in_minutes: { calendar: 0, business: 0 },
+		assignee_stations: 2,
+		group_stations: 1,
+		...extra,
+	})
+
+	const ticket = (id: number, extra: Record<string, unknown> = {}) => ({
+		id,
+		status: 'solved',
+		created_at: '2026-12-01T09:00:00Z',
+		subject: 'secret subject',
+		description: 'secret body',
+		requester_id: 99,
+		...extra,
+	})
+
+	const stub = (
+		showMany: unknown,
+		perTicket: (id: number) => unknown = () => {
+			throw new Error('per-ticket endpoint should not be called')
+		},
+	) => ({
+		getTicketsWithMetricSets: vi.fn(async (..._ids: number[]) => showMany),
+		getTicketMetrics: vi.fn(async (id: number) => perTicket(id)),
+	})
+
+	const run = (client: ReturnType<typeof stub>, ticket_ids: number[]) =>
+		metricsTool.handler(client as unknown as ZendeskClient, { ticket_ids }) as Promise<{
+			source: string
+			tickets: Record<string, unknown>[]
+			missing: number[]
+			not_fetched?: number[]
+			note?: string
+		}>
+
+	it('is a read tool', () => {
+		expect(metricsTool.level).toBe('read')
+	})
+
+	it('reads the top-level metric_sets sideload in one request, deduping the ids', async () => {
+		const client = stub({
+			tickets: [ticket(1), ticket(2)],
+			metric_sets: [metricSet(1), metricSet(2)],
+		})
+
+		const result = await run(client, [1, 2, 1])
+
+		expect(client.getTicketsWithMetricSets).toHaveBeenCalledTimes(1)
+		expect(client.getTicketsWithMetricSets).toHaveBeenCalledWith(1, 2)
+		expect(client.getTicketMetrics).not.toHaveBeenCalled()
+		expect(result.source).toBe('sideload')
+		expect(result.missing).toEqual([])
+		expect(result.tickets[0]).toEqual({
+			ticket_id: 1,
+			status: 'solved',
+			created_at: '2026-12-01T09:00:00Z',
+			solved_at: '2026-12-02T10:00:00Z',
+			replies: 3,
+			reopens: 1,
+			first_reply_minutes: { calendar: 12, business: 7 },
+			first_resolution_minutes: { calendar: 100, business: null },
+			full_resolution_minutes: { calendar: 200, business: 150 },
+			requester_wait_minutes: { calendar: 50, business: 40 },
+			agent_wait_minutes: { calendar: 30, business: 20 },
+			on_hold_minutes: { calendar: 0, business: 0 },
+			assignee_stations: 2,
+			group_stations: 1,
+		})
+	})
+
+	it('reads a per-ticket metric_set object too', async () => {
+		const client = stub({ tickets: [ticket(5, { metric_set: metricSet(5, { replies: 9 }) })] })
+
+		const result = await run(client, [5])
+
+		expect(result.source).toBe('sideload')
+		expect(result.tickets).toHaveLength(1)
+		expect(result.tickets[0]).toMatchObject({ ticket_id: 5, replies: 9 })
+	})
+
+	it('never carries ticket content', async () => {
+		const client = stub({ tickets: [ticket(1)], metric_sets: [metricSet(1)] })
+
+		const text = JSON.stringify(await run(client, [1]))
+
+		expect(text).not.toContain('secret')
+		expect(text).not.toContain('requester_id')
+	})
+
+	it('keeps absent durations and counts as null', async () => {
+		const client = stub({
+			tickets: [ticket(1, { status: undefined, created_at: undefined })],
+			metric_sets: [{ ticket_id: 1, created_at: '2026-11-30T00:00:00Z' }],
+		})
+
+		const [row] = (await run(client, [1])).tickets
+
+		expect(row).toMatchObject({
+			status: null,
+			created_at: '2026-11-30T00:00:00Z',
+			solved_at: null,
+			replies: null,
+			first_reply_minutes: null,
+			group_stations: null,
+		})
+	})
+
+	it('reports ids with no ticket, and tickets with no metric set when others have one', async () => {
+		const client = stub({
+			tickets: [ticket(1), ticket(2)],
+			metric_sets: [metricSet(1)],
+		})
+
+		const result = await run(client, [1, 2, 3])
+
+		expect(result.tickets.map((row) => row.ticket_id)).toEqual([1])
+		expect(result.missing).toEqual([2, 3])
+		expect(client.getTicketMetrics).not.toHaveBeenCalled()
+	})
+
+	it('ignores a body that is not an object', async () => {
+		const result = await run(stub('nope'), [1])
+
+		expect(result).toMatchObject({ source: 'sideload', tickets: [], missing: [1] })
+	})
+
+	it('falls back to the per-ticket endpoint when no found ticket has a metric set', async () => {
+		const client = stub({ tickets: [ticket(1), ticket(2)] }, (id) => ({
+			ticket_metric: metricSet(id),
+		}))
+
+		const result = await run(client, [1, 2, 3])
+
+		expect(result.source).toBe('per_ticket')
+		expect(client.getTicketMetrics.mock.calls.map(([id]) => id).sort()).toEqual([1, 2])
+		expect(result.tickets.map((row) => row.ticket_id)).toEqual([1, 2])
+		// Status still comes from the ticket, which the metric endpoint does not carry.
+		expect(result.tickets[0]).toMatchObject({ status: 'solved', replies: 3 })
+		expect(result.missing).toEqual([3])
+	})
+
+	it('does not fall back when no ticket was found at all', async () => {
+		const client = stub({ tickets: [] })
+
+		const result = await run(client, [1])
+
+		expect(client.getTicketMetrics).not.toHaveBeenCalled()
+		expect(result.missing).toEqual([1])
+	})
+
+	it('treats a 404 on a per-ticket fetch as missing and rethrows anything else', async () => {
+		const notFound = stub({ tickets: [ticket(1), ticket(2)] }, (id) => {
+			if (id === 1) throw new ZendeskRequestError('gone', 404)
+			return { ticket_metric: metricSet(id) }
+		})
+		const result = await run(notFound, [1, 2])
+		expect(result.tickets.map((row) => row.ticket_id)).toEqual([2])
+		expect(result.missing).toEqual([1])
+
+		const broken = stub({ tickets: [ticket(1)] }, () => {
+			throw new ZendeskRequestError('boom', 500)
+		})
+		await expect(run(broken, [1])).rejects.toThrow('boom')
+	})
+
+	it('treats a per-ticket body without ticket_metric as missing', async () => {
+		const client = stub({ tickets: [ticket(1)] }, () => ({ success: true }))
+
+		expect((await run(client, [1])).missing).toEqual([1])
+	})
+
+	it('cuts the fallback off at the request budget and names the ids not reached', async () => {
+		const ids = Array.from({ length: 60 }, (_, index) => index + 1)
+		const client = stub({ tickets: ids.map((id) => ticket(id)) }, (id) => ({
+			ticket_metric: metricSet(id),
+		}))
+
+		const result = await run(client, ids)
+
+		// One request for show_many plus 39 per-ticket fetches makes the budget of 40.
+		expect(client.getTicketMetrics).toHaveBeenCalledTimes(39)
+		expect(result.tickets).toHaveLength(39)
+		expect(result.not_fetched).toEqual(ids.slice(39))
+		expect(result.missing).toEqual([])
+		expect(result.note).toContain('again')
+	})
+
+	it('validates the id list', () => {
+		const schema = z.object(metricsTool.schema as z.ZodRawShape)
+
+		expect(schema.safeParse({ ticket_ids: [] }).success).toBe(false)
+		expect(schema.safeParse({ ticket_ids: [0] }).success).toBe(false)
+		expect(schema.safeParse({ ticket_ids: [1.5] }).success).toBe(false)
+		expect(
+			schema.safeParse({ ticket_ids: Array.from({ length: 101 }, (_, i) => i + 1) }).success,
+		).toBe(false)
+		expect(schema.safeParse({ ticket_ids: [1] }).success).toBe(true)
 	})
 })

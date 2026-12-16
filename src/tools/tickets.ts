@@ -12,6 +12,9 @@ import {
 import { createTool, type ZendeskToolDefinition } from './create-tool'
 import { requireChanges } from '@levibe/mcp-worker/registry'
 import { executeSearchWithStandardizedResponse } from '../utils/search-response'
+import { MAX_REQUESTS, mapWithLimit, spend, type Budget } from '../utils/request-budget'
+import { projectTicketMetrics, readShowMany, readSingleMetricSet } from '../utils/ticket-metrics'
+import { ZendeskRequestError } from '../zendesk-client'
 
 export const ticketsTools: ZendeskToolDefinition[] = [
 	createTool(
@@ -36,6 +39,79 @@ export const ticketsTools: ZendeskToolDefinition[] = [
 		},
 		async (client, { id }) => {
 			return client.getTicket(id)
+		},
+	),
+
+	createTool(
+		'get_ticket_metrics',
+		'read',
+		'Get support metrics for up to 100 tickets by ID: status, created and solved times, ' +
+			'replies, reopens, first-reply, resolution, requester-wait, agent-wait and on-hold ' +
+			'time in minutes (calendar and business), and assignee and group stations. replies ' +
+			"counts public agent replies; reopens counts over the ticket's whole life; at most 100 " +
+			'ids per call. Returns metrics only, never ticket content.',
+		{
+			ticket_ids: z
+				.array(z.number().int().positive())
+				.min(1)
+				.max(100)
+				.describe('Ticket IDs, 1 to 100'),
+		},
+		// Metrics ride on the one `show_many` request when Zendesk honours the sideload. Its
+		// response shape is undocumented, so when it yields no metric set for any found ticket the
+		// documented per-ticket endpoint is the fallback, drawing on the same request budget as the
+		// Help Center walk: the Free plan allows 50 subrequests and a 100-ticket fallback would blow
+		// past it. Ids the budget never reached are named rather than silently dropped.
+		async (client, { ticket_ids }) => {
+			const ids = [...new Set(ticket_ids)]
+			const budget: Budget = { remaining: MAX_REQUESTS, truncated: false }
+
+			spend(budget)
+			const { tickets, metricSets } = readShowMany(await client.getTicketsWithMetricSets(...ids))
+			const found = ids.filter((id) => tickets[id] !== undefined)
+
+			let source: 'sideload' | 'per_ticket' = 'sideload'
+			let sets = metricSets
+			const notFetched: number[] = []
+
+			if (found.length > 0 && found.every((id) => metricSets[id] === undefined)) {
+				source = 'per_ticket'
+				sets = {}
+
+				await mapWithLimit(found, async (id) => {
+					if (!spend(budget)) {
+						notFetched.push(id)
+						return
+					}
+					try {
+						const set = readSingleMetricSet(await client.getTicketMetrics(id))
+						if (set) sets[id] = set
+					} catch (error) {
+						// A ticket deleted or archived between the two calls has no metrics to give;
+						// anything else is a real failure and must reach the caller as one.
+						if (!(error instanceof ZendeskRequestError && error.status === 404)) throw error
+					}
+				})
+			}
+
+			const reached = found.filter((id) => !notFetched.includes(id))
+			const result = reached.flatMap((id) =>
+				sets[id] ? [projectTicketMetrics(id, tickets[id], sets[id])] : [],
+			)
+			const answered = new Set(result.map((metrics) => metrics.ticket_id))
+			const sortedNotFetched = found.filter((id) => notFetched.includes(id))
+
+			return {
+				source,
+				tickets: result,
+				missing: ids.filter((id) => !answered.has(id) && !sortedNotFetched.includes(id)),
+				...(sortedNotFetched.length > 0 && {
+					not_fetched: sortedNotFetched,
+					note:
+						'The request budget ran out before these tickets were fetched. Call ' +
+						'get_ticket_metrics again with the ids in not_fetched.',
+				}),
+			}
 		},
 	),
 

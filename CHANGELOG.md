@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- `get_ticket_metrics`: replies, reopens, and first-reply, resolution, wait and on-hold times for up to 100 tickets per call, without any ticket content (#104).
+- `get_article_votes`: up and down vote counts for an article, optionally within a date window, without voter identities (#104).
+
 ## [0.2.0] - 2026-08-05
 
 ### Added
