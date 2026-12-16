@@ -71,9 +71,12 @@ One lesson from getting here generalises. `unknown` works for a value the code o
 
 ### Deployment
 
-```bash
-pnpm run deploy      # Deploy to Cloudflare Workers
-```
+**Merging to `main` deploys.** Cloudflare Workers Builds is connected to this repository and runs `wrangler deploy` on every push to `main`, within a minute or so of the merge. Shipping a change means getting its pull request merged; there is no deploy step to run. How Workers Builds authenticates its install, and why builds for other branches are off, is under Environment Setup below.
+
+`pnpm run deploy` exists for the first deploy of a new environment and for a deliberate redeploy of `main` when Workers Builds is down. Two things make it the wrong tool otherwise:
+
+- **It deploys whatever is checked out.** Run from a branch, it puts unmerged code in production, and the next merge to `main` replaces it without a trace, so a tool that appeared after a manual deploy vanishes again for no visible reason.
+- **Wrangler deploys to the account it is logged into.** The Worker and its `OAUTH_KV` namespace live in one Cloudflare account; logged into another, the upload fails with `KV namespace '…' not found` (code 10041), which reads like a config error rather than the wrong login. `pnpm exec wrangler whoami` shows which account is active.
 
 ### Environment Setup
 
