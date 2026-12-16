@@ -104,9 +104,11 @@ pnpm exec wrangler kv namespace create "OAUTH_KV"
 
 ```bash
 pnpm install
-pnpm run deploy   # production
+pnpm run deploy   # first production deploy
 pnpm run dev      # local, on localhost:8788
 ```
+
+After that first deploy, connect the repository to [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) so every merge to `main` deploys itself; the build settings it needs are in the "Installing @levibe/mcp-worker" section of CLAUDE.md. From then on, merging is how changes ship, and `pnpm run deploy` is only for redeploying `main` by hand if Workers Builds is unavailable.
 
 Then point the MCP Inspector at it:
 
