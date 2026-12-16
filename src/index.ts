@@ -1,4 +1,4 @@
-import { createMcpWorker } from '@levibe/mcp-worker'
+import { createMcpWorker, googleSignIn } from '@levibe/mcp-worker'
 import { ZendeskClient } from './zendesk-client'
 import { toolCategories } from './tools'
 
@@ -9,14 +9,15 @@ import { toolCategories } from './tools'
  * risk posture. CLAUDE.md sets out the architecture under "The server holds nothing between
  * requests".
  */
-export default createMcpWorker<Env, ZendeskClient>({
+export default createMcpWorker({
 	server: {
 		name: 'Zendesk API Server',
 		version: '1.0.0',
 		description: 'Remote MCP Server for interacting with the Zendesk API',
 	},
 	toolCategories,
-	createClient: (env) => new ZendeskClient(undefined, env),
+	signIn: googleSignIn(),
+	createClient: (env: Env) => new ZendeskClient(undefined, env),
 	ceilingsFrom: (env) => env.TOOL_CEILINGS,
 	approvalDialog: {
 		name: 'Momentum Zendesk MCP',
@@ -26,7 +27,7 @@ export default createMcpWorker<Env, ZendeskClient>({
 	// like the obvious simplification and is not. This is the only revocation there is. Every
 	// Zendesk call goes out under one shared service account, so a grant is a bearer credential
 	// for the whole published tool surface rather than for one person's own access, and nothing
-	// re-checks Google once it has been issued — no `tokenExchangeCallback` is configured, so
+	// re-checks Google once it has been issued — `googleSignIn` has no `refresh` hook, so
 	// disabling somebody's Google account does not reach a grant they already hold. A year is
 	// therefore also the window a departed colleague keeps full access for, which is the cost
 	// this number buys and the thing #91 is what actually fixes.
