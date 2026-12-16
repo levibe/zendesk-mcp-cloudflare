@@ -324,17 +324,22 @@ describe('get_ticket_metrics', () => {
 		})
 	})
 
-	it('reports ids with no ticket, and tickets with no metric set when others have one', async () => {
-		const client = stub({
-			tickets: [ticket(1), ticket(2)],
-			metric_sets: [metricSet(1)],
-		})
+	it('fetches per ticket only the found tickets the sideload left without a set', async () => {
+		const client = stub(
+			{
+				tickets: [ticket(1), ticket(2)],
+				metric_sets: [metricSet(1)],
+			},
+			(id) => ({ ticket_metric: metricSet(id) }),
+		)
 
 		const result = await run(client, [1, 2, 3])
 
-		expect(result.tickets.map((row) => row.ticket_id)).toEqual([1])
-		expect(result.missing).toEqual([2, 3])
-		expect(client.getTicketMetrics).not.toHaveBeenCalled()
+		expect(client.getTicketMetrics).toHaveBeenCalledTimes(1)
+		expect(client.getTicketMetrics).toHaveBeenCalledWith(2)
+		expect(result.source).toBe('both')
+		expect(result.tickets.map((row) => row.ticket_id)).toEqual([1, 2])
+		expect(result.missing).toEqual([3])
 	})
 
 	it('ignores a body that is not an object', async () => {

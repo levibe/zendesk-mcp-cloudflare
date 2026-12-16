@@ -58,8 +58,8 @@ export const ticketsTools: ZendeskToolDefinition[] = [
 				.describe('Ticket IDs, 1 to 100'),
 		},
 		// Metrics ride on the one `show_many` request when Zendesk honours the sideload. Its
-		// response shape is undocumented, so when it yields no metric set for any found ticket the
-		// documented per-ticket endpoint is the fallback, drawing on the same request budget as the
+		// response shape is undocumented, so any found ticket it leaves without a metric set falls
+		// back to the documented per-ticket endpoint, drawing on the same request budget as the
 		// Help Center walk: the Free plan allows 50 subrequests and a 100-ticket fallback would blow
 		// past it. Ids the budget never reached are named rather than silently dropped.
 		async (client, { ticket_ids }) => {
@@ -70,15 +70,18 @@ export const ticketsTools: ZendeskToolDefinition[] = [
 			const { tickets, metricSets } = readShowMany(await client.getTicketsWithMetricSets(...ids))
 			const found = ids.filter((id) => tickets[id] !== undefined)
 
-			let source: 'sideload' | 'per_ticket' = 'sideload'
-			let sets = metricSets
+			const sets = { ...metricSets }
 			const notFetched: number[] = []
+			const uncovered = found.filter((id) => metricSets[id] === undefined)
+			const source =
+				uncovered.length === 0
+					? 'sideload'
+					: uncovered.length === found.length
+						? 'per_ticket'
+						: 'both'
 
-			if (found.length > 0 && found.every((id) => metricSets[id] === undefined)) {
-				source = 'per_ticket'
-				sets = {}
-
-				await mapWithLimit(found, async (id) => {
+			if (uncovered.length > 0) {
+				await mapWithLimit(uncovered, async (id) => {
 					if (!spend(budget)) {
 						notFetched.push(id)
 						return
