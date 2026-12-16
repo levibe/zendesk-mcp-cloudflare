@@ -18,14 +18,14 @@ minimumReleaseAgeStrict: true
 # verification rejects it on a fresh install. Scoped this way the entry expires
 # by itself: 0.8.4 goes back through the full wait.
 #
-# The five below are #40, the move to MCP revision 2026-07-28. The spec and all
+# The four below are #40, the move to MCP revision 2026-07-28. The spec and all
 # of its implementations were published within a day of each other on 2026-07-27
 # and 2026-07-28, so waiting the window out means running a deprecated transport
 # for a week rather than avoiding an unvetted release.
 #
-# Only `server` is imported by this repo. The rest are transitive: `server` pins
-# `core` exactly, and `client` and the v1 `sdk` are both auto-installed peers of
-# `agents`. The v1 entry is the surprising one and it is not a leftover — `agents`
+# All four are transitive: `client` and the v1 `sdk` are both auto-installed peers
+# of `agents`, and `client` pins `core` exactly. (`server` was a fifth until it
+# moved to 2.5.0, which clears the window.) The v1 entry is the surprising one and it is not a leftover — `agents`
 # still carries the deprecated McpAgent next to the stateless handler, and that
 # half is built on v1, so upgrading does not get us off the old SDK. It leaves
 # when McpAgent does.
@@ -39,17 +39,25 @@ minimumReleaseAgeStrict: true
 # ^0.20.0 has no member old enough to pass, but asking for `agents@latest` does not
 # fail — it quietly resolves to 0.18.0, which predates createMcpHandler entirely.
 #
-# @levibe/mcp-worker is first-party: 0.3.0 published 2026-08-14 and adopted the same
+# @levibe/mcp-worker is first-party: 0.6.0 published 2026-12-16 and adopted the same
 # day, so no release could clear the window. Exact-pinned, the entry expires by
-# itself: 0.3.1 goes back through the full wait.
+# itself: 0.6.1 goes back through the full wait.
 minimumReleaseAgeExclude:
-  - '@levibe/mcp-worker@0.3.0'
+  - '@levibe/mcp-worker@0.6.0'
   - '@cloudflare/workers-oauth-provider@0.8.3'
-  - '@modelcontextprotocol/server@2.0.0'
   - '@modelcontextprotocol/core@2.0.0'
   - '@modelcontextprotocol/client@2.0.0'
   - '@modelcontextprotocol/sdk@1.30.0'
   - 'agents@0.20.1'
+
+# @levibe/mcp-worker 0.6.0 requires @modelcontextprotocol/server 2.3.0 or later,
+# for maxToolInputElements (GHSA-46jr-4wx8-v453), but agents 0.20.x pins its
+# server peer to exactly 2.0.0. agents only wraps the SDK's own handler, so it
+# runs on 2.5.0; this silences the unmet-peer warning rather than changing what
+# installs. mcp-worker's README asks every consumer for the same allowance.
+peerDependencyRules:
+  allowedVersions:
+    'agents>@modelcontextprotocol/server': '2.5.0'
 
 # pnpm 11 fails the install outright (ERR_PNPM_IGNORED_BUILDS) unless every
 # package with an install script is answered here. The three permitted ones
