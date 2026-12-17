@@ -13,48 +13,26 @@ minimumReleaseAge: 10080
 minimumReleaseAgeStrict: true
 
 # Pinned to the exact version rather than the bare package name, which would
-# exempt every future release too. Issue #1 upgraded to 0.8.3 (published
-# 2026-07-29) while it was still inside the window above, and lockfile
-# verification rejects it on a fresh install. Scoped this way the entry expires
-# by itself: 0.8.4 goes back through the full wait.
+# exempt every future release too. Scoped this way the entry expires by itself:
+# 0.7.1 goes back through the full wait.
 #
-# The four below are #40, the move to MCP revision 2026-07-28. The spec and all
-# of its implementations were published within a day of each other on 2026-07-27
-# and 2026-07-28, so waiting the window out means running a deprecated transport
-# for a week rather than avoiding an unvetted release.
+# @levibe/mcp-worker is first-party: 0.7.0 published 2026-12-17 and adopted here
+# the same day, so no release could clear the window. This is the only entry
+# because everything else in the tree has cleared its window by now; add an exact
+# pin with a dated comment only when an install actually refuses a version this
+# repo needs.
 #
-# All four are transitive: `client` and the v1 `sdk` are both auto-installed peers
-# of `agents`, and `client` pins `core` exactly. (`server` was a fifth until it
-# moved to 2.5.0, which clears the window.) The v1 entry is the surprising one and it is not a leftover — `agents`
-# still carries the deprecated McpAgent next to the stateless handler, and that
-# half is built on v1, so upgrading does not get us off the old SDK. It leaves
-# when McpAgent does.
-#
-# Only exact pins need naming. Two more packages in this tree are also inside the
-# window — yargs@18.1.0 and partyserver@0.5.9, both reached through `agents` on a
-# caret range — and neither is listed, because pnpm resolves a range to the newest
-# version that clears the wait and picks 18.0.0 and 0.5.8 by itself.
-#
-# `agents` is here for the opposite reason, and it is the trap worth knowing about:
-# ^0.20.0 has no member old enough to pass, but asking for `agents@latest` does not
-# fail — it quietly resolves to 0.18.0, which predates createMcpHandler entirely.
-#
-# @levibe/mcp-worker is first-party: 0.6.0 published 2026-12-16 and adopted the same
-# day, so no release could clear the window. Exact-pinned, the entry expires by
-# itself: 0.6.1 goes back through the full wait.
+# The trap worth knowing about: asking for `agents@latest` does not fail when the
+# newest release is inside the window; it quietly resolves to 0.18.0, which
+# predates createMcpHandler entirely.
 minimumReleaseAgeExclude:
-  - '@levibe/mcp-worker@0.6.0'
-  - '@cloudflare/workers-oauth-provider@0.8.3'
-  - '@modelcontextprotocol/core@2.0.0'
-  - '@modelcontextprotocol/client@2.0.0'
-  - '@modelcontextprotocol/sdk@1.30.0'
-  - 'agents@0.20.1'
+  - '@levibe/mcp-worker@0.7.0'
 
-# @levibe/mcp-worker 0.6.0 requires @modelcontextprotocol/server 2.3.0 or later,
-# for maxToolInputElements (GHSA-46jr-4wx8-v453), but agents 0.20.x pins its
-# server peer to exactly 2.0.0. agents only wraps the SDK's own handler, so it
-# runs on 2.5.0; this silences the unmet-peer warning rather than changing what
-# installs. mcp-worker's README asks every consumer for the same allowance.
+# @levibe/mcp-worker requires @modelcontextprotocol/server 2.3.0 or later, for
+# maxToolInputElements (GHSA-46jr-4wx8-v453), but agents pins its server peer to
+# one exact version (2.4.0 as of 0.35.1). agents only wraps the SDK's own handler,
+# so it runs on 2.5.0; this silences the unmet-peer warning rather than changing
+# what installs. mcp-worker's README asks every consumer for the same allowance.
 peerDependencyRules:
   allowedVersions:
     'agents>@modelcontextprotocol/server': '2.5.0'
