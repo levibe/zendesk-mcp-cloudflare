@@ -14,9 +14,9 @@ minimumReleaseAgeStrict: true
 
 # Pinned to the exact version rather than the bare package name, which would
 # exempt every future release too. Scoped this way the entry expires by itself:
-# 0.7.1 goes back through the full wait.
+# 0.8.1 goes back through the full wait.
 #
-# @levibe/mcp-worker is first-party: 0.7.0 published 2026-12-17 and adopted here
+# @levibe/mcp-worker is first-party: 0.8.0 published 2026-12-17 and adopted here
 # the same day, so no release could clear the window. This is the only entry
 # because everything else in the tree has cleared its window by now; add an exact
 # pin with a dated comment only when an install actually refuses a version this
@@ -26,7 +26,7 @@ minimumReleaseAgeStrict: true
 # newest release is inside the window; it quietly resolves to 0.18.0, which
 # predates createMcpHandler entirely.
 minimumReleaseAgeExclude:
-  - '@levibe/mcp-worker@0.7.0'
+  - '@levibe/mcp-worker@0.8.0'
 
 # @levibe/mcp-worker requires @modelcontextprotocol/server 2.3.0 or later, for
 # maxToolInputElements (GHSA-46jr-4wx8-v453), but agents pins its server peer to
